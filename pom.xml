@@ -24,7 +24,7 @@
     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>cn.taketoday</groupId>
+  <groupId>cn.infra-tech</groupId>
   <artifactId>ip2region-java</artifactId>
   <version>1.0-SNAPSHOT</version>
 
@@ -44,7 +44,7 @@
 
     <junit5.version>5.9.2</junit5.version>
     <mockito.version>5.1.1</mockito.version>
-    <infra.version>5.0-Draft.7-SNAPSHOT</infra.version>
+    <infra.version>1.0-Draft.1-SNAPSHOT</infra.version>
 
   </properties>
 
@@ -56,11 +56,11 @@
     </license>
   </licenses>
 
-  <url>https://github.com/TAKETODAY/ip2region-java</url>
+  <url>https://github.com/today-tech/ip2region-java</url>
 
   <organization>
     <name>TODAY Tech</name>
-    <url>https://taketoday.cn</url>
+    <url>https://today-tech.cn</url>
   </organization>
 
   <developers>
@@ -72,14 +72,15 @@
   </developers>
 
   <scm>
-    <url>https://github.com/TAKETODAY/ip2region-java.git</url>
-    <developerConnection>Harry Yang</developerConnection>
+    <url>https://github.com/today-tech/ip2region-java</url>
+    <connection>scm:git:https://github.com/today-tech/ip2region-java.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/today-tech/ip2region-java.git</developerConnection>
   </scm>
 
   <dependencies>
 
     <dependency>
-      <groupId>cn.taketoday</groupId>
+      <groupId>cn.infra-tech</groupId>
       <artifactId>infra-core</artifactId>
     </dependency>
 
@@ -122,14 +123,12 @@
     <dependency>
       <groupId>org.mockito</groupId>
       <artifactId>mockito-core</artifactId>
-      <version>${mockito.version}</version>
       <scope>test</scope>
     </dependency>
 
     <dependency>
       <groupId>org.mockito</groupId>
       <artifactId>mockito-junit-jupiter</artifactId>
-      <version>${mockito.version}</version>
       <scope>test</scope>
     </dependency>
 
@@ -147,7 +146,7 @@
       </dependency>
 
       <dependency>
-        <groupId>cn.taketoday</groupId>
+        <groupId>cn.infra-tech</groupId>
         <artifactId>infra-dependencies</artifactId>
         <version>${infra.version}</version>
         <type>pom</type>

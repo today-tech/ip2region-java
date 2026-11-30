@@ -3,7 +3,7 @@
 ![Java17](https://img.shields.io/badge/JDK-17+-success.svg)
 [![GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![Author](https://img.shields.io/badge/Author-Harry_Yang-blue.svg)](https://github.com/TAKETODAY)
-[![Codacy Badge](https://api.codacy.com/project/badge/Grade/22465e65998c41b38bcba4d8316da61a)](https://app.codacy.com/gh/TAKETODAY/ip2region-java?utm_source=github.com&utm_medium=referral&utm_content=TAKETODAY/ip2region-java&utm_campaign=Badge_Grade)
+[![Codacy Badge](https://api.codacy.com/project/badge/Grade/22465e65998c41b38bcba4d8316da61a)](https://app.codacy.com/gh/today-tech/ip2region-java?utm_source=github.com&utm_medium=referral&utm_content=today-tech/ip2region-java&utm_campaign=Badge_Grade)
 
 核心算法代码来自 [Ip2region](https://github.com/lionsoul2014/ip2region)
 
@@ -148,4 +148,4 @@ public class Client {
 
 ## 📄 开源协议
 
-使用 [GPLv3](https://github.com/TAKETODAY/ip2region-java/blob/master/LICENSE) 开源协议
+使用 [GPLv3](LICENSE) 开源协议
