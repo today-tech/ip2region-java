@@ -90,7 +90,7 @@ class IpSearcherTests {
 
   @Test
   void forHttpResource() {
-    IpSearcher ipSearcher = IpSearcher.forResource(UrlResource.from("https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region.xdb"));
+    IpSearcher ipSearcher = IpSearcher.forResource(UrlResource.from("https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb"));
     IpLocation ipLocation = ipSearcher.find("118.113.138.53");
     assertThat(ipLocation).isNotNull();
   }
