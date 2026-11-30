@@ -18,7 +18,7 @@
  * along with this program.  If not, see [http://www.gnu.org/licenses/]
  */
 
-package cn.taketoday.ip2region;
+package infra.ip2region;
 
 import org.jspecify.annotations.Nullable;
 

@@ -10,12 +10,12 @@
 ## 安装
 
 ```groovy
-implementation 'cn.taketoday:ip2region-java:1.0-SNAPSHOT'
+implementation 'cn.infra-tech:ip2region-java:1.0-SNAPSHOT'
 ```
 
 ```xml
 <dependency>
-  <groupId>cn.taketoday</groupId>
+  <groupId>cn.infra-tech</groupId>
   <artifactId>ip2region-java</artifactId>
   <version>1.0-SNAPSHOT</version>
 </dependency>

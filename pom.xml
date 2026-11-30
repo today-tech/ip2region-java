@@ -279,13 +279,13 @@
         <configuration>
           <archive>
             <manifestEntries>
-              <Extension-Name>today.ip2region</Extension-Name>
+              <Extension-Name>infra.ip2region</Extension-Name>
               <Implementation-Build>${maven.build.timestamp}</Implementation-Build>
               <Implementation-Version>${project.version}</Implementation-Version>
               <Implementation-Vendor>${project.organization.name}</Implementation-Vendor>
-              <Implementation-Vendor-Id>cn.taketoday</Implementation-Vendor-Id>
-              <Export-Package>cn.taketoday.*</Export-Package>
-              <Automatic-Module-Name>today.ip2region</Automatic-Module-Name>
+              <Implementation-Vendor-Id>cn.infra-tech</Implementation-Vendor-Id>
+              <Export-Package>infra.*</Export-Package>
+              <Automatic-Module-Name>infra.ip2region</Automatic-Module-Name>
             </manifestEntries>
           </archive>
         </configuration>
