@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -158,12 +159,14 @@ class DualStackIpSearcherTests {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @CsvSource({ "MEMORY, MEMORY", "MEMORY, FILE", "VECTOR_INDEX, MEMORY", "VECTOR_INDEX, FILE" })
   @Timeout(10)
-  void sharesOneSearcherAcrossConcurrentIpv4AndIpv6Queries() throws Exception {
+  void sharesOneSearcherAcrossConcurrentIpv4AndIpv6Queries(IpSearcher.CachePolicy ipv4Policy,
+          IpSearcher.CachePolicy ipv6Policy) throws Exception {
     try (IpSearcher searcher = IpSearcher.builder()
-            .ipv4(new FileSystemResource(IPV4.getFile()), IpSearcher.CachePolicy.VECTOR_INDEX)
-            .ipv6(IPV6, IpSearcher.CachePolicy.FILE)
+            .ipv4(new FileSystemResource(IPV4.getFile()), ipv4Policy)
+            .ipv6(IPV6, ipv6Policy)
             .build()) {
       var executor = Executors.newFixedThreadPool(8);
       try {

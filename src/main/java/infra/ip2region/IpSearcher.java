@@ -56,7 +56,8 @@ import infra.util.Assert;
  * @author <a href="https://github.com/TAKETODAY">Harry Yang</a>
  * @since 1.0 2023/2/14 17:26
  */
-public final class IpSearcher implements AutoCloseable {
+public abstract sealed class IpSearcher implements AutoCloseable
+        permits IpSearcher.MemoryIpSearcher, IpSearcher.FileIpSearcher {
 
   static final String IPV4_LOCATION = "ip2region_v4.xdb";
 
@@ -117,29 +118,28 @@ public final class IpSearcher implements AutoCloseable {
   }
 
   private <T> @Nullable T lookup(byte[] address, Lookup<T> lookup) {
-    Databases current = databases;
-    if (current == null) {
-      throw new IllegalStateException("IpSearcher is closed");
-    }
+    Databases current = requireOpen();
     Xdb xdb = address.length == 4 ? current.ipv4() : current.ipv6();
     if (xdb == null) {
       String version = address.length == 4 ? "IPv4" : "IPv6";
       throw new IllegalArgumentException("No " + version + " database configured");
     }
     try {
-      if (!xdb.isFileBacked()) {
-        return lookup.apply(xdb, address);
-      }
-      synchronized(xdb) {
-        if (databases == null) {
-          throw new IllegalStateException("IpSearcher is closed");
-        }
-        return lookup.apply(xdb, address);
-      }
+      return executeLookup(xdb, address, lookup);
     }
     catch (IOException e) {
       throw new IllegalStateException("Cannot read ip2region database", e);
     }
+  }
+
+  abstract <T> @Nullable T executeLookup(Xdb xdb, byte[] address, Lookup<T> lookup) throws IOException;
+
+  final Databases requireOpen() {
+    Databases current = databases;
+    if (current == null) {
+      throw new IllegalStateException("IpSearcher is closed");
+    }
+    return current;
   }
 
   /**
@@ -247,9 +247,16 @@ public final class IpSearcher implements AutoCloseable {
 
   private static IpSearcher forDatabase(Xdb xdb) {
     if (xdb.version == Xdb.Version.IPv4) {
-      return new IpSearcher(xdb, null);
+      return create(xdb, null);
     }
-    return new IpSearcher(null, xdb);
+    return create(null, xdb);
+  }
+
+  private static IpSearcher create(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+    if ((ipv4 != null && ipv4.isFileBacked()) || (ipv6 != null && ipv6.isFileBacked())) {
+      return new FileIpSearcher(ipv4, ipv6);
+    }
+    return new MemoryIpSearcher(ipv4, ipv6);
   }
 
   /**
@@ -354,7 +361,7 @@ public final class IpSearcher implements AutoCloseable {
       Xdb xdb4 = v4 == null ? null : v4.open(Xdb.Version.IPv4);
       try {
         Xdb xdb6 = v6 == null ? null : v6.open(Xdb.Version.IPv6);
-        return new IpSearcher(xdb4, xdb6);
+        return create(xdb4, xdb6);
       }
       catch (RuntimeException | Error e) {
         if (xdb4 != null) {
@@ -393,6 +400,36 @@ public final class IpSearcher implements AutoCloseable {
         return Xdb.openTemporaryFile(classPathResource, expectedVersion, cacheVector);
       }
       return Xdb.openFile(resource.getFile(), expectedVersion, cacheVector);
+    }
+  }
+
+  static final class MemoryIpSearcher extends IpSearcher {
+
+    private MemoryIpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+      super(ipv4, ipv6);
+    }
+
+    @Override
+    <T> @Nullable T executeLookup(Xdb xdb, byte[] address, Lookup<T> lookup) throws IOException {
+      return lookup.apply(xdb, address);
+    }
+  }
+
+  static final class FileIpSearcher extends IpSearcher {
+
+    private FileIpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+      super(ipv4, ipv6);
+    }
+
+    @Override
+    <T> @Nullable T executeLookup(Xdb xdb, byte[] address, Lookup<T> lookup) throws IOException {
+      if (!xdb.isFileBacked()) {
+        return lookup.apply(xdb, address);
+      }
+      synchronized(xdb) {
+        requireOpen();
+        return lookup.apply(xdb, address);
+      }
     }
   }
 
