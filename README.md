@@ -21,13 +21,55 @@ implementation 'cn.infra-tech:ip2region-java:1.0-SNAPSHOT'
 </dependency>
 ```
 
+## 数据库与双协议查询
+
+`IpSearcher` 支持 IPv4 和 IPv6，调用 `search(String)` 或 `find(String)` 时自动按地址版本选择数据库。
+JAR 内置两份完整数据库。`IpSearcher.forDefaultResourceLocation()` 开箱即可离线查询 IPv4 和 IPv6：
+
+- `ip2region_v4.xdb`：IPv4 数据。
+- `ip2region_v6.xdb`：IPv6 数据。
+
+内置新版数据取自[上游快照](https://github.com/lionsoul2014/ip2region/tree/ac864b6e19012e68cbd45c7f6bdfb4a69898d78c/data)。
+如需自行更新，可从上游 [`data` 目录](https://github.com/lionsoul2014/ip2region/tree/master/data) 下载新版文件，并通过构建器指定。
+
+```java
+import infra.core.io.ClassPathResource;
+import infra.ip2region.IpLocation;
+import infra.ip2region.IpSearcher;
+
+try (IpSearcher searcher = IpSearcher.builder()
+        .ipv4(new ClassPathResource("ip2region_v4.xdb"))
+        .ipv6(new ClassPathResource("ip2region_v6.xdb"))
+        .build()) {
+    String ipv4Region = searcher.search("1.0.1.1");
+    IpLocation ipv6Location = searcher.find("240e:3b7:3272:d8d0::1");
+}
+```
+
+- 只需一个地址版本时，省略另一项即可。已有的 xdb 2.0 IPv4 文件仍可作为外部数据库加载。
+- `forResource(Resource)`、`forFile(String/File)` 和 `forBuffer(byte[])` 从文件头自动识别单个数据库的协议版本。`builder()` 会校验配置版本与文件头是否匹配。支持 xdb 2.0（仅 IPv4）和使用 4 字节指针的 xdb 3.0（IPv4/IPv6）。
+- `search` 返回数据库原始 `|` 分隔字符串。`find` 保留旧版的 `国家|区域|省份|城市|运营商` 映射；新版上游数据按 `国家|省份|城市|运营商[|国家代码]` 映射，`area` 为 `UNKNOWN`。`IpLocation` 仍将 `0` 映射为 `UNKNOWN`、`内网IP` 映射为 `LAN`。自定义 xdb 的字段不符合上述约定时，请用 `search` 自行处理。
+- 无匹配记录时返回 `null`；地址非法、协议未配置或数据库版本不匹配时抛出 `IllegalArgumentException`；文件缺失、读取失败或查询器已关闭时抛出 `IllegalStateException`。仅接受 IP 字面量，不解析主机名、方括号或 IPv6 区域标识。
+
+### 缓存策略
+
+| 策略 | 行为 | 适用来源 |
+| --- | --- | --- |
+| `MEMORY`（默认） | 整个数据库加载到内存，查询时不读文件 | classpath、远程 `Resource`、本地文件或 `byte[]` |
+| `VECTOR_INDEX` | 预加载 512 KiB 的向量索引，按需读取记录 | 本地文件 |
+| `FILE` | 按需读取向量索引和记录 | 本地文件 |
+
+每个已配置的数据库可使用不同的缓存策略。单文件也可以用 `IpSearcher.forFile("data/ip2region_v6.xdb", CachePolicy.FILE)` 打开。
+同一个实例可供多线程共享；文件模式为每个协议复用一个文件句柄。使用中的数据库文件不要原地修改。生命周期结束时调用 `close()`，它会等待正在进行的查询完成，然后释放资源。
+使用 GraalVM Native Image 时，库会注册这两个 classpath 资源；自定义路径应由应用注册资源提示。
+
 ## 最佳实践
 
 ### 静态工具类方式
 
 ```java
 // 应用里有多处会用到搜索则可以使用一个静态工具类来调用
-// 由于 ip2region.xdb 不算小，全局共享一个实例即可 
+// 默认加载两个数据库到内存，全局共享一个实例即可
 
 public abstract class IpUtils {
 
@@ -56,7 +98,7 @@ public abstract class IpUtils {
 public class IpSearcherOperations {
 
   static final IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation();
-  // static final IpSearcher ipSearcher = IpSearcher.forResource(new ClassPathResource("ip2region.xdb"));
+  // static final IpSearcher ipSearcher = IpSearcher.forResource(new ClassPathResource("ip2region_v4.xdb"));
 
   public String search(String ip) {
     return ipSearcher.search(ip);
@@ -87,11 +129,11 @@ public class Client {
     // String result = operations.search(ip);
     IpLocation ipLocation = operations.find(ip);
     if (ipLocation != null) {
-      model.setIpCountry(ipLocation.getCountry());
-      model.setIpProvince(ipLocation.getProvince());
-      model.setIpCity(ipLocation.getCity());
-      model.setIpArea(ipLocation.getArea());
-      model.setIpIsp(ipLocation.getIsp());
+      model.setIpCountry(ipLocation.country());
+      model.setIpProvince(ipLocation.province());
+      model.setIpCity(ipLocation.city());
+      model.setIpArea(ipLocation.area());
+      model.setIpIsp(ipLocation.isp());
     }
   }
 }
@@ -128,16 +170,33 @@ public class Client {
     // String result = ipSearcher.search(ip);
     IpLocation ipLocation = ipSearcher.find(ip);
     if (ipLocation != null) {
-      model.setIpCountry(ipLocation.getCountry());
-      model.setIpProvince(ipLocation.getProvince());
-      model.setIpCity(ipLocation.getCity());
-      model.setIpArea(ipLocation.getArea());
-      model.setIpIsp(ipLocation.getIsp());
+      model.setIpCountry(ipLocation.country());
+      model.setIpProvince(ipLocation.province());
+      model.setIpCity(ipLocation.city());
+      model.setIpArea(ipLocation.area());
+      model.setIpIsp(ipLocation.isp());
     }
   }
 }
 
 ```
+
+## 发布到 Maven Central
+
+`main` 分支推送时，[快照工作流](.github/workflows/deploy-snapshots.yml) 使用现有的 `SNAPSHOTS_USERNAME`、`SNAPSHOTS_TOKEN` 发布 `-SNAPSHOT` 版本。
+
+正式发布前，在 `pom.xml` 中设置不带 `-SNAPSHOT` 的项目版本，并将 `infra.version` 更新为 Maven Central 上可解析的 `cn.infra-tech` 正式版本。当前 Infra 依赖仍为 SNAPSHOT，`release` profile 会拦截正式发布。用 `mvn clean verify -P release` 在本地检查发布构建；该命令需要本地 GPG 签名密钥。
+
+[正式发布工作流](.github/workflows/deploy-release.yml) 由与 POM 版本匹配的 `v<版本号>` 标签触发。它会签名并上传主 JAR、源码 JAR、Javadoc JAR 和 POM。上传验证通过后，在 [Central Portal](https://central.sonatype.com/publishing/deployments) 手动确认发布。
+
+正式发布工作流需要以下 GitHub Actions secrets：
+
+| Secret | 用途 |
+| --- | --- |
+| `CENTRAL_USERNAME` | Central Portal 用户令牌的用户名 |
+| `CENTRAL_TOKEN` | Central Portal 用户令牌的密码 |
+| `MAVEN_GPG_PRIVATE_KEY` | GPG 私钥（ASCII armored） |
+| `MAVEN_GPG_PASSPHRASE` | GPG 私钥口令 |
 
 ## 🙏 鸣谢
 

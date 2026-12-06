@@ -6,7 +6,8 @@ import infra.aot.hint.RuntimeHints;
 import infra.aot.hint.RuntimeHintsRegistrar;
 import infra.core.io.ClassPathResource;
 
-import static infra.ip2region.IpSearcher.DEFAULT_LOCATION;
+import static infra.ip2region.IpSearcher.IPV4_LOCATION;
+import static infra.ip2region.IpSearcher.IPV6_LOCATION;
 
 /**
  * @author <a href="https://github.com/TAKETODAY">海子 Yang</a>
@@ -16,7 +17,8 @@ class IpSearcherRuntimeHints implements RuntimeHintsRegistrar {
 
   @Override
   public void registerHints(RuntimeHints hints, @Nullable ClassLoader classLoader) {
-    hints.resources().registerResource(new ClassPathResource(DEFAULT_LOCATION));
+    hints.resources().registerResource(new ClassPathResource(IPV4_LOCATION));
+    hints.resources().registerResource(new ClassPathResource(IPV6_LOCATION));
   }
 
 }

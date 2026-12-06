@@ -1,20 +1,20 @@
 # 仓库工作说明
 
 - 这是一个单模块 Maven Java 库，编译目标为 Java 17；仓库没有 Maven Wrapper，执行命令前需确保本机安装 JDK 17+ 和 Maven。
-- 生产代码位于 `src/main/java/infra/ip2region`，测试位于 `src/test/java/infra/ip2region`；运行时数据库是必须随库打包的 `src/main/resources/ip2region.xdb`。
-- `IpSearcher` 是主要入口：`forDefaultResourceLocation()` 读取 classpath 下的 `ip2region.xdb`，`find(String)` 返回可空的 `IpLocation`，`search(String)` 返回原始 `|` 分隔结果；修改算法时要同时验证数据库资源和这些入口。
+- 生产代码位于 `src/main/java/infra/ip2region`，测试位于 `src/test/java/infra/ip2region`。
+- `IpSearcher.forDefaultResourceLocation()` 读取随库打包的 `ip2region_v4.xdb` 和 `ip2region_v6.xdb`；`find(String)` 返回可空的 `IpLocation`，`search(String)` 返回原始 `|` 分隔结果。修改查询实现时验证这些入口。
 - 包启用了 JSpecify `@NullMarked`；修改 API 时保留现有的 `@Nullable` 语义。`IpSearcher` 的实现是线程安全的，调用方通常应复用同一个实例。
 
 ## 构建与测试
 
 - 编译：`mvn -DskipTests compile`。
 - 完整测试：`mvn test`；单个测试类：`mvn -Dtest=IpSearcherTests test`；单个测试方法可用 `mvn -Dtest=IpSearcherTests#local test`。
-- `IpSearcherTests#forHttpResource` 会访问 GitHub 上的远程 xdb 文件；离线验证时运行指定的本地测试，或预期该测试因网络不可用而失败。
+- xdb 3.0 测试使用 `src/test/resources/fixtures` 中的上游 IPv4/IPv6 样本，不需要联网下载数据库。
 - `pom.xml` 没有配置独立的 lint、formatter 或 codegen 步骤；不要臆造额外的校验命令。构建输出在 `target/`，该目录已被忽略。
 
 ## 发布与坐标
 
-- GitHub Actions 仅在 `main` 推送时执行 `mvn --batch-mode deploy -P release -DCI=true` 发布 snapshot，并依赖仓库 secrets；本地不要把 deploy 当作普通验证步骤。
+- `main` 推送发布快照；与 POM 版本匹配的 `v<版本号>` 标签触发正式版上传。发版前置条件和 secrets 见 [README 的发布章节](README.md#发布到-maven-central)。本地构建验证使用 `mvn clean verify`。
 
 ## 提交信息（参考 https://gitmoji.dev）
 

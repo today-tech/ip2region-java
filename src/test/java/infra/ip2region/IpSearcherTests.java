@@ -23,11 +23,9 @@ package infra.ip2region;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.util.Arrays;
 
 import infra.core.io.ClassPathResource;
-import infra.core.io.UrlResource;
-import infra.util.StreamUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,70 +35,66 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class IpSearcherTests {
 
+  private static final ClassPathResource IPV4 = new ClassPathResource("ip2region_v4.xdb");
+
   @Test
   void forBuffer() throws IOException {
-    ClassPathResource resource = new ClassPathResource("ip2region.xdb");
-    try (InputStream inputStream = resource.getInputStream()) {
-      IpSearcher ipSearcher = IpSearcher.forBuffer(StreamUtils.copyToByteArray(inputStream));
-
-      String location = ipSearcher.search("118.113.138.53");
-      assertThat(location).isNotNull();
+    byte[] contents = IPV4.getContentAsByteArray();
+    try (IpSearcher ipSearcher = IpSearcher.forBuffer(contents)) {
+      Arrays.fill(contents, (byte) 0);
+      assertThat(ipSearcher.search("1.0.1.1")).isEqualTo("中国|福建省|福州市|中国电信|CN");
     }
   }
 
   @Test
   void local() {
-    IpSearcher ipSearcher = IpSearcher.forResource(new ClassPathResource("ip2region.xdb"));
-    var location = ipSearcher.find("127.0.0.1");
-    assertThat(location).isNotNull();
-    assertThat(IpLocation.defaultValue(location.getIsp())).isEqualTo(IpLocation.LAN);
-    assertThat(IpLocation.defaultValue(location.getArea())).isEqualTo(IpLocation.UNKNOWN);
-    assertThat(IpLocation.defaultValue(location.getCountry())).isEqualTo(IpLocation.UNKNOWN);
-    assertThat(IpLocation.defaultValue(location.getProvince())).isEqualTo(IpLocation.UNKNOWN);
-    assertThat(IpLocation.defaultValue(location.getCity())).isEqualTo(IpLocation.LAN);
+    try (IpSearcher ipSearcher = IpSearcher.forResource(IPV4)) {
+      assertThat(ipSearcher.find("127.0.0.1"))
+              .isEqualTo(new IpLocation("Reserved", "Reserved", "Reserved", IpLocation.UNKNOWN, IpLocation.UNKNOWN));
+    }
   }
 
   @Test
   void find() {
-    IpSearcher ipSearcher = IpSearcher.forResource(new ClassPathResource("ip2region.xdb"));
-    IpLocation location = ipSearcher.find("118.113.138.53");
-    assertThat(location).isNotNull();
+    try (IpSearcher ipSearcher = IpSearcher.forResource(IPV4)) {
+      assertThat(ipSearcher.find("1.0.1.1"))
+              .isEqualTo(new IpLocation("中国", "福建省", "福州市", IpLocation.UNKNOWN, "中国电信"));
+    }
   }
 
   @Test
   void defaultValue() {
-    assertThat(IpLocation.defaultValue(null)).isEqualTo(IpLocation.UNKNOWN);
-    assertThat(IpLocation.defaultValue("0")).isEqualTo(IpLocation.UNKNOWN);
-    assertThat(IpLocation.defaultValue("内网IP")).isEqualTo(IpLocation.LAN);
+    IpLocation location = new IpLocation(null, "0", "内网IP", "浦东新区", null);
+    assertThat(location.country()).isEqualTo(IpLocation.UNKNOWN);
+    assertThat(location.province()).isEqualTo(IpLocation.UNKNOWN);
+    assertThat(location.city()).isEqualTo(IpLocation.LAN);
+    assertThat(location.area()).isEqualTo("浦东新区");
+    assertThat(location.isp()).isEqualTo(IpLocation.UNKNOWN);
   }
 
   @Test
   void forResource() {
-    IpSearcher ipSearcher = IpSearcher.forResource(new ClassPathResource("ip2region.xdb"));
-    IpLocation ipLocation = ipSearcher.find("118.113.138.53");
-    assertThat(ipLocation).isNotNull();
+    try (IpSearcher ipSearcher = IpSearcher.forResource(IPV4)) {
+      assertThat(ipSearcher.search("1.0.1.1"))
+              .isEqualTo("中国|福建省|福州市|中国电信|CN");
+    }
   }
 
   @Test
   void forDefaultResourceLocation() {
-    IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation();
-    IpLocation ipLocation = ipSearcher.find("118.113.138.53");
-    assertThat(ipLocation).isNotNull();
+    try (IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation()) {
+      assertThat(ipSearcher.search("1.0.1.1"))
+              .isEqualTo("中国|福建省|福州市|中国电信|CN");
+      assertThat(ipSearcher.find("240e:3b7:3272:d8d0::1"))
+              .isEqualTo(new IpLocation("中国", "广东省", "深圳市", IpLocation.UNKNOWN, "电信"));
+    }
   }
 
   @Test
-  void forHttpResource() {
-    IpSearcher ipSearcher = IpSearcher.forResource(UrlResource.from("https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb"));
-    IpLocation ipLocation = ipSearcher.find("118.113.138.53");
-    assertThat(ipLocation).isNotNull();
-  }
-
-  @Test
-  void s() {
-    IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation();
-    IpLocation ipLocation = ipSearcher.find("116.169.1.128");
-    assertThat(ipLocation).isNotNull();
-    System.out.println(ipLocation);
+  void unsignedIpv4NumberAtEndOfDatabase() {
+    try (IpSearcher ipSearcher = IpSearcher.forResource(IPV4)) {
+      assertThat(ipSearcher.search(Integer.toUnsignedLong(-1))).isEqualTo("Reserved|Reserved|Reserved|0|0");
+    }
   }
 
 }

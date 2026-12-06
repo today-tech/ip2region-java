@@ -16,32 +16,41 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see [http://www.gnu.org/licenses/]
 
-name: GitHub CI
+name: Deploy snapshots
 
 on:
   push:
-    branches: main
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
 
 jobs:
   deploy-snapshot:
     if: github.repository == 'today-tech/ip2region-java'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - name: Set up JDK 17 and Maven Central Repository
-        uses: actions/setup-java@v3
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
-          java-version: 17
-          distribution: adopt
+          java-version: '17'
+          distribution: temurin
           server-id: snapshots
           server-username: SNAPSHOTS_USERNAME
           server-password: SNAPSHOTS_TOKEN
-          gpg-passphrase: MAVEN_GPG_PASSPHRASE
-          gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
 
       - name: Deploy snapshots
-        run: mvn --batch-mode deploy -P release -DCI=true
         env:
           SNAPSHOTS_TOKEN: ${{ secrets.SNAPSHOTS_TOKEN }}
           SNAPSHOTS_USERNAME: ${{ secrets.SNAPSHOTS_USERNAME }}
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: |
+          version=$(mvn --batch-mode --quiet help:evaluate -Dexpression=project.version -DforceStdout -Dstyle.color=never)
+          if [[ "$version" != *-SNAPSHOT ]]; then
+            echo "Skipping snapshot deployment for $version"
+            exit 0
+          fi
+          mvn --batch-mode clean deploy

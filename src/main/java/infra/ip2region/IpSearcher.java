@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import infra.core.io.ClassPathResource;
 import infra.core.io.FileSystemResource;
@@ -32,257 +32,352 @@ import infra.core.io.Resource;
 import infra.util.Assert;
 
 /**
- * 离线IP地址定位 API, 线程安全
+ * 线程安全的离线 IP 地址查询器。可配置 IPv4、IPv6 或双协议，查询时自动分流。
+ * 工厂方法从 xdb 文件头识别地址版本；通过 {@link Builder} 配置时，数据库版本必须
+ * 与配置项匹配。支持 xdb 2.0 (IPv4) 和 xdb 3.0 (IPv4/IPv6)。
  * <p>
  * 核心算法代码来自 <a href="https://github.com/lionsoul2014/ip2region">ip2region</a>
  * <p>
  * 例子
  * <pre> {@code
- *  static final IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation();
- *  static final IpSearcher ipSearcher = IpSearcher.forResource(
- *      new ClassPathResource("ip2region.xdb"));
- *
- *  IpLocation location = ipSearcher.find("8.8.8.8");
+ *  try (IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation()) {
+ *    IpLocation location = ipSearcher.find("8.8.8.8");
+ *  }
  * }
  * </pre>
  *
  * @author <a href="https://github.com/TAKETODAY">Harry Yang</a>
  * @since 1.0 2023/2/14 17:26
  */
-public abstract sealed class IpSearcher permits IpSearcher.MemoryIpSearcher {
+public final class IpSearcher implements AutoCloseable {
 
-  static final String DEFAULT_LOCATION = "ip2region.xdb";
+  static final String IPV4_LOCATION = "ip2region_v4.xdb";
 
-  // constant defined copied from the xdb maker
-  private static final int HeaderInfoLength = 256;
-  private static final int VectorIndexCols = 256;
-  private static final int VectorIndexSize = 8;
-  private static final int SegmentIndexSize = 14;
+  static final String IPV6_LOCATION = "ip2region_v6.xdb";
 
-  private static final byte[] shiftIndex = { 24, 16, 8, 0 };
+  private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
+
+  private @Nullable Xdb ipv4;
+
+  private @Nullable Xdb ipv6;
+
+  private boolean closed;
+
+  private IpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+    this.ipv4 = ipv4;
+    this.ipv6 = ipv6;
+  }
 
   /**
-   * 返回结构化的 IP 地理数据
+   * 查询结构化地理数据。旧版 xdb 的字段顺序为国家、区域、省份、城市、运营商；
+   * 新版上游数据为国家、省份、城市、运营商及可选国家代码，区域字段为 UNKNOWN。
    *
-   * @param ip 用户输入的 IP 地址
-   * @return 结构化的地理数据
+   * @param ip IPv4 或 IPv6 字面量
+   * @return 地理数据，无匹配记录时返回 {@code null}
+   * @throws IllegalArgumentException 地址非法或未配置对应版本的数据库
+   * @throws IllegalStateException 查询器已关闭、数据库无法读取或记录的字段不足
+   * @see #search(String)
    */
   public @Nullable IpLocation find(String ip) {
-    String search = search(ip);
-    if (search != null) {
-      String[] region = search.split("\\|");
-      return new IpLocation(region[0], region[2], region[3], region[1], region[4]);
-    }
-    return null;
+    return lookup(IpAddress.parse(ip), Xdb::find);
   }
 
   /**
-   * 返回原始的的 IP 地理数据 使用 | 分割
-   * <p>
-   * 详细的格式参见 {@link #find(String)}
+   * 查询原始的 {@code |} 分隔区域信息，保留 xdb 中的字段顺序。
    *
-   * @param ipString 用户输入的 IP 地址
-   * @return 结构化的地理数据
-   * @see #find(String)
+   * @param ip IPv4 或 IPv6 字面量（不解析主机名）
+   * @return 原始区域信息，无匹配记录时返回 {@code null}
+   * @throws IllegalArgumentException 地址非法或未配置对应版本的数据库
+   * @throws IllegalStateException 查询器已关闭或数据库无法读取
    */
-  @Nullable
-  public String search(String ipString) {
-    long ip = checkIP(ipString);
-    return search(ip);
-  }
-
-  @Nullable
-  public String search(long ip) {
-    int il0 = (int) ((ip >> 24) & 0xFF);
-    int il1 = (int) ((ip >> 16) & 0xFF);
-
-    int idx = il0 * VectorIndexCols * VectorIndexSize + il1 * VectorIndexSize;
-
-    final int indexPointerOffset = getIndexPointerOffset(idx);
-    final byte[] indexPointerBuffer = getIndexPointerBuffer(idx);
-
-    // locate the segment index block based on the vector index
-    final int startIndexPtr = getInt(indexPointerBuffer, indexPointerOffset);
-    final int endIndexPtr = getInt(indexPointerBuffer, indexPointerOffset + 4);
-
-    // binary search the segment index block to get the region info
-    final byte[] buff = new byte[SegmentIndexSize];
-    int dataLen = -1;
-    int dataPtr = -1;
-    int l = 0;
-    int h = (endIndexPtr - startIndexPtr) / SegmentIndexSize;
-    while (l <= h) {
-      int m = (l + h) >> 1;
-      int p = startIndexPtr + m * SegmentIndexSize;
-
-      // read the segment index
-      read(p, buff);
-      long sip = getIntLong(buff, 0);
-      if (ip < sip) {
-        h = m - 1;
-      }
-      else {
-        long eip = getIntLong(buff, 4);
-        if (ip > eip) {
-          l = m + 1;
-        }
-        else {
-          dataLen = getInt2(buff, 8);
-          dataPtr = getInt(buff, 10);
-          break;
-        }
-      }
-    }
-
-    // empty match interception
-    // System.out.printf("dataLen: %d, dataPtr: %d\n", dataLen, dataPtr);
-    if (dataPtr < 0) {
-      return null;
-    }
-
-    // load and return the region data
-    final byte[] regionBuff = new byte[dataLen];
-    read(dataPtr, regionBuff);
-    return new String(regionBuff, StandardCharsets.UTF_8);
-  }
-
-  protected abstract int getIndexPointerOffset(int idx);
-
-  protected abstract byte[] getIndexPointerBuffer(int idx);
-
-  protected abstract void read(int offset, byte[] buffer);
-
-  /* get an int from a byte array start from the specified offset */
-  static long getIntLong(byte[] b, int offset) {
-    return (
-            ((b[offset++] & 0x000000FFL)) |
-                    ((b[offset++] << 8) & 0x0000FF00L) |
-                    ((b[offset++] << 16) & 0x00FF0000L) |
-                    ((b[offset] << 24) & 0xFF000000L)
-    );
-  }
-
-  static int getInt(byte[] b, int offset) {
-    return (((b[offset++] & 0x000000FF))
-            | ((b[offset++] << 8) & 0x0000FF00)
-            | ((b[offset++] << 16) & 0x00FF0000)
-            | ((b[offset] << 24) & 0xFF000000));
-  }
-
-  static int getInt2(byte[] b, int offset) {
-    return (
-            ((b[offset++] & 0x000000FF)) |
-                    ((b[offset] << 8) & 0x0000FF00)
-    );
+  public @Nullable String search(String ip) {
+    return lookup(IpAddress.parse(ip), Xdb::search);
   }
 
   /**
-   * check the specified ip address
-   */
-  static long checkIP(String ip) {
-    String[] ps = ip.split("\\.");
-    if (ps.length != 4) {
-      throw new IllegalArgumentException("invalid ip address `%s`".formatted(ip));
-    }
-
-    long ipDst = 0;
-    for (int i = 0; i < ps.length; i++) {
-      int val = Integer.parseInt(ps[i]);
-      if (val > 255) {
-        throw new IllegalArgumentException("ip part `%s` should be less then 256".formatted(ps[i]));
-      }
-
-      ipDst |= ((long) val << shiftIndex[i]);
-    }
-
-    return ipDst & 0xFFFFFFFFL;
-  }
-
-  // Static Factory Methods
-
-  /**
-   * 使用默认的 {@link #DEFAULT_LOCATION classpath:ip2region.xdb}
-   */
-  public static IpSearcher forDefaultResourceLocation() {
-    return forResource(new ClassPathResource(DEFAULT_LOCATION));
-  }
-
-  /**
-   * Static factory methods for file path
+   * 按无符号 32 位数值查询 IPv4 地址。
    *
-   * @param db ip2region.xdb file path
-   * @return IpSearcher
-   * @throws IllegalStateException cannot read db File to bytes
+   * @param ip IPv4 数值，范围为 0 至 4294967295（含）
+   * @return 原始区域信息，无匹配记录时返回 {@code null}
+   * @throws IllegalArgumentException 数值越界或未配置 IPv4 数据库
+   * @throws IllegalStateException 查询器已关闭或数据库无法读取
+   * @see #search(String)
    */
-  public static IpSearcher forFile(String db) {
-    Assert.notNull(db, "db file is required");
-    return forResource(new FileSystemResource(db));
+  public @Nullable String search(long ip) {
+    if (ip < 0 || ip > 0xffffffffL) {
+      throw new IllegalArgumentException("Invalid IPv4 address: " + ip);
+    }
+    byte[] address = {
+            (byte) (ip >>> 24),
+            (byte) (ip >>> 16),
+            (byte) (ip >>> 8),
+            (byte) ip
+    };
+    return lookup(address, Xdb::search);
   }
 
-  /**
-   * Static factory methods for File
-   *
-   * @param db ip2region.xdb file
-   * @return IpSearcher
-   * @throws IllegalStateException cannot read db File to bytes
-   */
-  public static IpSearcher forFile(File db) {
-    Assert.notNull(db, "db file is required");
-    return forResource(new FileSystemResource(db));
-  }
-
-  /**
-   * Static factory methods for File
-   *
-   * @param contentBuffer ip2region.xdb file content buffer
-   * @return IpSearcher
-   */
-  public static IpSearcher forBuffer(byte[] contentBuffer) {
-    Assert.notNull(contentBuffer, "db ContentBuffer is required");
-    return new MemoryIpSearcher(contentBuffer);
-  }
-
-  /**
-   * Static factory methods for Resource
-   *
-   * @param resource ip2region.xdb resource, maybe a remote ip2region.xdb resource
-   * @return IpSearcher
-   * @throws IllegalStateException cannot read resource to bytes
-   */
-  public static IpSearcher forResource(Resource resource) {
-    Assert.notNull(resource, "db resource is required");
+  private <T> @Nullable T lookup(byte[] address, Lookup<T> lookup) {
+    var lock = lifecycle.readLock();
+    lock.lock();
     try {
-      return forBuffer(resource.getContentAsByteArray());
+      if (closed) {
+        throw new IllegalStateException("IpSearcher is closed");
+      }
+      Xdb xdb = address.length == 4 ? ipv4 : ipv6;
+      if (xdb == null) {
+        String version = address.length == 4 ? "IPv4" : "IPv6";
+        throw new IllegalArgumentException("No " + version + " database configured");
+      }
+      return lookup.apply(xdb, address);
     }
     catch (IOException e) {
-      throw new IllegalStateException("Cannot read ip2region db resource: " + resource);
+      throw new IllegalStateException("Cannot read ip2region database", e);
+    }
+    finally {
+      lock.unlock();
     }
   }
 
-  static final class MemoryIpSearcher extends IpSearcher {
+  /**
+   * 等待进行中的查询结束，释放数据库资源。可重复调用。
+   *
+   * @throws IllegalStateException 无法释放数据库资源
+   */
+  @Override
+  public void close() {
+    var lock = lifecycle.writeLock();
+    lock.lock();
+    try (Xdb v4 = ipv4;
+            Xdb v6 = ipv6) {
+      ipv4 = null;
+      ipv6 = null;
+      closed = true;
+    }
+    catch (IOException e) {
+      throw new IllegalStateException("Cannot close ip2region database", e);
+    }
+    finally {
+      lock.unlock();
+    }
+  }
 
-    // xdb content buffer, used for in-memory search
-    private final byte[] contentBuff;
+  /**
+   * 加载随库打包的 {@code classpath:ip2region_v4.xdb} 和 {@code classpath:ip2region_v6.xdb}。
+   *
+   * @return 使用内存缓存的双协议查询器
+   * @throws IllegalArgumentException 内置数据库格式无效或版本不匹配
+   * @throws IllegalStateException 无法读取内置数据库
+   */
+  public static IpSearcher forDefaultResourceLocation() {
+    return builder()
+            .ipv4(new ClassPathResource(IPV4_LOCATION))
+            .ipv6(new ClassPathResource(IPV6_LOCATION))
+            .build();
+  }
 
-    MemoryIpSearcher(byte[] contentBuff) {
-      this.contentBuff = contentBuff;
+  /**
+   * 根据缓存策略打开单个版本的数据库文件。
+   *
+   * @param db xdb 文件路径
+   * @param cachePolicy 缓存策略
+   * @return 单协议查询器
+   * @throws IllegalArgumentException 参数为空引用或数据库格式无效
+   * @throws IllegalStateException 无法读取文件
+   */
+  public static IpSearcher forFile(String db, CachePolicy cachePolicy) {
+    Assert.notNull(db, "db file is required");
+    return forFile(new File(db), cachePolicy);
+  }
+
+  /**
+   * 根据缓存策略打开单个版本的数据库文件。
+   *
+   * @param db xdb 文件
+   * @param cachePolicy 缓存策略
+   * @return 单协议查询器
+   * @throws IllegalArgumentException 参数为空引用或数据库格式无效
+   * @throws IllegalStateException 无法读取文件
+   */
+  public static IpSearcher forFile(File db, CachePolicy cachePolicy) {
+    Assert.notNull(db, "db file is required");
+    Database database = new Database(new FileSystemResource(db), cachePolicy);
+    return forDatabase(database.open(null));
+  }
+
+  /**
+   * 从缓冲区的副本加载单个版本的数据库。
+   *
+   * @param contentBuffer 完整的 xdb 数据
+   * @return 单协议查询器
+   * @throws IllegalArgumentException 缓冲区为空引用或数据库格式无效
+   */
+  public static IpSearcher forBuffer(byte[] contentBuffer) {
+    Assert.notNull(contentBuffer, "db content buffer is required");
+    return forDatabase(Xdb.inMemory(contentBuffer.clone(), null));
+  }
+
+  /**
+   * 从资源加载单个版本的数据库到内存。
+   *
+   * @param resource xdb 资源，可以来自 classpath、本地文件或远程地址
+   * @return 单协议查询器
+   * @throws IllegalArgumentException 资源参数为空引用或数据库格式无效
+   * @throws IllegalStateException 无法读取资源
+   */
+  public static IpSearcher forResource(Resource resource) {
+    Database database = new Database(resource, CachePolicy.MEMORY);
+    return forDatabase(database.open(null));
+  }
+
+  private static IpSearcher forDatabase(Xdb xdb) {
+    if (xdb.version == Xdb.Version.IPv4) {
+      return new IpSearcher(xdb, null);
+    }
+    return new IpSearcher(null, xdb);
+  }
+
+  /**
+   * 创建配置构建器。未指定数据库的地址版本不会启用。
+   *
+   * @return 一个尚未配置数据库的构建器
+   */
+  public static Builder builder() {
+    return new Builder();
+  }
+
+  /**
+   * xdb 缓存策略。文件直读和向量索引缓存需要可随机读取的本地文件。
+   */
+  public enum CachePolicy {
+
+    /**
+     * 将整个 xdb 文件加载到内存。
+     */
+    MEMORY,
+
+    /**
+     * 将向量索引加载到内存，其余部分按需从文件读取。
+     */
+    VECTOR_INDEX,
+
+    /**
+     * 按需从文件读取索引和数据。
+     */
+    FILE
+  }
+
+  /**
+   * 分别配置 IPv4、IPv6 数据库及其缓存策略。
+   */
+  public static final class Builder {
+
+    private @Nullable Database ipv4;
+
+    private @Nullable Database ipv6;
+
+    private Builder() {
     }
 
-    @Override
-    protected byte[] getIndexPointerBuffer(int idx) {
-      return contentBuff;
+    /**
+     * 配置全量内存缓存的 IPv4 数据库。
+     *
+     * @param resource IPv4 xdb 资源
+     * @return 当前构建器
+     */
+    public Builder ipv4(Resource resource) {
+      return ipv4(resource, CachePolicy.MEMORY);
     }
 
-    @Override
-    protected int getIndexPointerOffset(int idx) {
-      return HeaderInfoLength + idx;
+    /**
+     * 配置 IPv4 数据库及其缓存策略。
+     *
+     * @param resource IPv4 xdb 资源；文件模式要求资源可解析为本地文件
+     * @param cachePolicy 缓存策略
+     * @return 当前构建器
+     */
+    public Builder ipv4(Resource resource, CachePolicy cachePolicy) {
+      ipv4 = new Database(resource, cachePolicy);
+      return this;
     }
 
-    @Override
-    protected void read(int offset, byte[] buffer) {
-      System.arraycopy(contentBuff, offset, buffer, 0, buffer.length);
+    /**
+     * 配置全量内存缓存的 IPv6 数据库。
+     *
+     * @param resource IPv6 xdb 资源
+     * @return 当前构建器
+     */
+    public Builder ipv6(Resource resource) {
+      return ipv6(resource, CachePolicy.MEMORY);
     }
 
+    /**
+     * 配置 IPv6 数据库及其缓存策略。
+     *
+     * @param resource IPv6 xdb 资源；文件模式要求资源可解析为本地文件
+     * @param cachePolicy 缓存策略
+     * @return 当前构建器
+     */
+    public Builder ipv6(Resource resource, CachePolicy cachePolicy) {
+      ipv6 = new Database(resource, cachePolicy);
+      return this;
+    }
+
+    /**
+     * 打开已配置的数据库，至少需要指定一个版本。
+     *
+     * @return 根据地址版本自动分流的查询器
+     * @throws IllegalArgumentException 数据库格式无效或与配置的地址版本不匹配
+     * @throws IllegalStateException 未配置或无法读取数据库
+     */
+    public IpSearcher build() {
+      Database v4 = ipv4;
+      Database v6 = ipv6;
+      if (v4 == null && v6 == null) {
+        throw new IllegalStateException("At least one ip2region database is required");
+      }
+      Xdb xdb4 = v4 == null ? null : v4.open(Xdb.Version.IPv4);
+      try {
+        Xdb xdb6 = v6 == null ? null : v6.open(Xdb.Version.IPv6);
+        return new IpSearcher(xdb4, xdb6);
+      }
+      catch (RuntimeException | Error e) {
+        if (xdb4 != null) {
+          xdb4.closeAfterFailure(e);
+        }
+        throw e;
+      }
+    }
+  }
+
+  private record Database(Resource resource, CachePolicy cachePolicy) {
+
+    Database {
+      Assert.notNull(resource, "db resource is required");
+      Assert.notNull(cachePolicy, "cache policy is required");
+    }
+
+    Xdb open(Xdb.@Nullable Version expectedVersion) {
+      try {
+        return switch (cachePolicy) {
+          case MEMORY -> Xdb.inMemory(resource.getContentAsByteArray(), expectedVersion);
+          case VECTOR_INDEX, FILE -> Xdb.openFile(
+                  resource.getFile(), expectedVersion, cachePolicy == CachePolicy.VECTOR_INDEX);
+        };
+      }
+      catch (IOException e) {
+        throw new IllegalStateException("Cannot read ip2region db resource: " + resource, e);
+      }
+      catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("Invalid ip2region db resource " + resource + ": " + e.getMessage(), e);
+      }
+    }
+  }
+
+  @FunctionalInterface
+  private interface Lookup<T> {
+
+    @Nullable
+    T apply(Xdb xdb, byte[] address) throws IOException;
   }
 
 }

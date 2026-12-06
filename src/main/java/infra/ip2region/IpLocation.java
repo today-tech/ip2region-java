@@ -22,31 +22,40 @@ package infra.ip2region;
 
 import org.jspecify.annotations.Nullable;
 
-import java.util.Objects;
-
-import infra.core.style.ToStringBuilder;
-
 /**
- * Ip 地理位置
+ * IP 地址对应的地理位置。对不提供区域字段的数据库，{@code area} 为 {@link #UNKNOWN}。
  *
+ * @param country 国家或地区
+ * @param province 省份或一级行政区
+ * @param city 城市
+ * @param area 区域
+ * @param isp 网络运营商
  * @author <a href="https://github.com/TAKETODAY">Harry Yang</a>
  * @since 1.0 2023/2/14 17:57
  */
-public class IpLocation {
+public record IpLocation(String country, String province, String city, String area, String isp) {
 
-  /** 本地网络 */
+  /**
+   * 本地网络
+   */
   public static final String LAN = "LAN";
 
-  /** 未知地址 */
+  /**
+   * 未知地址
+   */
   public static final String UNKNOWN = "UNKNOWN";
 
-  private final String country;
-  private final String province;
-  private final String city;
-  private final String area;
-  private final String isp;
-
-  public IpLocation(String country, String province, String city, String area, String isp) {
+  /**
+   * 将 {@code null} 和 {@code "0"} 转为 {@link #UNKNOWN}，将内网标记转为 {@link #LAN}。
+   *
+   * @param country 国家或地区
+   * @param province 省份或一级行政区
+   * @param city 城市
+   * @param area 区域
+   * @param isp 网络运营商
+   */
+  public IpLocation(@Nullable String country, @Nullable String province,
+          @Nullable String city, @Nullable String area, @Nullable String isp) {
     this.country = defaultValue(country);
     this.province = defaultValue(province);
     this.city = defaultValue(city);
@@ -54,63 +63,14 @@ public class IpLocation {
     this.isp = defaultValue(isp);
   }
 
-  static String defaultValue(@Nullable String area) {
-    if (area == null || "0".equals(area)) {
+  private static String defaultValue(@Nullable String value) {
+    if (value == null || "0".equals(value)) {
       return UNKNOWN;
     }
-    else if ("内网IP".equals(area)) {
+    else if ("内网IP".equals(value)) {
       return LAN;
     }
-    return area;
-  }
-
-  public String getCountry() {
-    return country;
-  }
-
-  public String getProvince() {
-    return province;
-  }
-
-  public String getCity() {
-    return city;
-  }
-
-  public String getArea() {
-    return area;
-  }
-
-  public String getIsp() {
-    return isp;
-  }
-
-  @Override
-  public String toString() {
-    return ToStringBuilder.forInstance(this)
-            .append("country", country)
-            .append("province", province)
-            .append("city", city)
-            .append("area", area)
-            .append("isp", isp)
-            .toString();
-  }
-
-  @Override
-  public boolean equals(Object o) {
-    if (this == o)
-      return true;
-    if (!(o instanceof IpLocation that))
-      return false;
-    return Objects.equals(country, that.country)
-            && Objects.equals(province, that.province)
-            && Objects.equals(city, that.city)
-            && Objects.equals(area, that.area)
-            && Objects.equals(isp, that.isp);
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(country, province, city, area, isp);
+    return value;
   }
 
 }
