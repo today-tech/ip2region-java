@@ -56,11 +56,12 @@ try (IpSearcher searcher = IpSearcher.builder()
 | 策略 | 行为 | 适用来源 |
 | --- | --- | --- |
 | `MEMORY`（默认） | 整个数据库加载到内存，查询时不读文件 | classpath、远程 `Resource`、本地文件或 `byte[]` |
-| `VECTOR_INDEX` | 预加载 512 KiB 的向量索引，按需读取记录 | 本地文件 |
-| `FILE` | 按需读取向量索引和记录 | 本地文件 |
+| `VECTOR_INDEX` | 预加载 512 KiB 的向量索引，按需读取记录 | 本地文件或 classpath |
+| `FILE` | 按需读取向量索引和记录 | 本地文件或 classpath |
 
-每个已配置的数据库可使用不同的缓存策略。单文件也可以用 `IpSearcher.forFile("data/ip2region_v6.xdb", CachePolicy.FILE)` 打开。
-同一个实例可供多线程共享；文件模式为每个协议复用一个文件句柄。使用中的数据库文件不要原地修改。生命周期结束时调用 `close()`，它会等待正在进行的查询完成，然后释放资源。
+使用 `IpSearcher.forDefaultResourceLocation(CachePolicy.VECTOR_INDEX)` 可为两个内置数据库指定相同策略。文件模式会把 JAR 内的数据库复制到临时文件，`close()` 时删除。
+需要为两个数据库分别设置策略时可用构建器。单文件也可以用 `IpSearcher.forFile("data/ip2region_v6.xdb", CachePolicy.FILE)` 打开。
+同一个实例支持并发查询。内存查询不加锁；文件模式为每个协议复用一个文件句柄，同一数据库的文件查询串行执行。`close()` 停止接受新查询并等待在途文件查询结束；已开始的内存查询仍可完成。使用中的数据库文件不要原地修改。
 使用 GraalVM Native Image 时，库会注册这两个 classpath 资源；自定义路径应由应用注册资源提示。
 
 ## 最佳实践

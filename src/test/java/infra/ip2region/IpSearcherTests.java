@@ -21,9 +21,19 @@
 package infra.ip2region;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import infra.core.io.ClassPathResource;
 
@@ -94,6 +104,35 @@ class IpSearcherTests {
   void unsignedIpv4NumberAtEndOfDatabase() {
     try (IpSearcher ipSearcher = IpSearcher.forResource(IPV4)) {
       assertThat(ipSearcher.search(Integer.toUnsignedLong(-1))).isEqualTo("Reserved|Reserved|Reserved|0|0");
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(IpSearcher.CachePolicy.class)
+  void forDefaultResourceLocationInJar(IpSearcher.CachePolicy cachePolicy, @TempDir Path directory)
+          throws IOException {
+    Path jar = directory.resolve("databases.jar");
+    try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(jar))) {
+      for (String name : new String[] { "ip2region_v4.xdb", "ip2region_v6.xdb" }) {
+        output.putNextEntry(new JarEntry(name));
+        try (InputStream input = new ClassPathResource("fixtures/" + name).getInputStream()) {
+          input.transferTo(output);
+        }
+        output.closeEntry();
+      }
+    }
+
+    Thread thread = Thread.currentThread();
+    ClassLoader previous = thread.getContextClassLoader();
+    try (URLClassLoader loader = new URLClassLoader(new URL[] { jar.toUri().toURL() }, null)) {
+      thread.setContextClassLoader(loader);
+      try (IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation(cachePolicy)) {
+        assertThat(ipSearcher.search("1.0.1.1")).isEqualTo("中国|福建省|福州市|中国电信|CN");
+        assertThat(ipSearcher.search("2001:4860:4860::8888")).isEqualTo("United States|Florida|Miami|Google LLC|US");
+      }
+      finally {
+        thread.setContextClassLoader(previous);
+      }
     }
   }
 

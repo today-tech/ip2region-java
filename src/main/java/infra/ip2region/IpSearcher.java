@@ -24,7 +24,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import infra.core.io.ClassPathResource;
 import infra.core.io.FileSystemResource;
@@ -33,15 +32,23 @@ import infra.util.Assert;
 
 /**
  * 线程安全的离线 IP 地址查询器。可配置 IPv4、IPv6 或双协议，查询时自动分流。
+ * 内存查询不加锁，文件查询仅在同一数据库内串行执行。
  * 工厂方法从 xdb 文件头识别地址版本；通过 {@link Builder} 配置时，数据库版本必须
  * 与配置项匹配。支持 xdb 2.0 (IPv4) 和 xdb 3.0 (IPv4/IPv6)。
  * <p>
  * 核心算法代码来自 <a href="https://github.com/lionsoul2014/ip2region">ip2region</a>
  * <p>
- * 例子
+ * 建议将查询器保存为字段，在多次查询之间复用。使用文件直读或向量索引缓存时，
+ * 由持有查询器的组件在生命周期结束时调用 {@link #close()}。
+ * <p>
+ * 使用内置内存数据库的示例：
  * <pre> {@code
- *  try (IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation()) {
- *    IpLocation location = ipSearcher.find("8.8.8.8");
+ *  public final class IpLookup {
+ *    private static final IpSearcher SEARCHER = IpSearcher.forDefaultResourceLocation();
+ *
+ *    public static @Nullable IpLocation find(String ip) {
+ *      return SEARCHER.find(ip);
+ *    }
  *  }
  * }
  * </pre>
@@ -55,17 +62,12 @@ public final class IpSearcher implements AutoCloseable {
 
   static final String IPV6_LOCATION = "ip2region_v6.xdb";
 
-  private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
+  private final Object closeMonitor = new Object();
 
-  private @Nullable Xdb ipv4;
-
-  private @Nullable Xdb ipv6;
-
-  private boolean closed;
+  private volatile @Nullable Databases databases;
 
   private IpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
-    this.ipv4 = ipv4;
-    this.ipv6 = ipv6;
+    this.databases = new Databases(ipv4, ipv6);
   }
 
   /**
@@ -117,47 +119,51 @@ public final class IpSearcher implements AutoCloseable {
   }
 
   private <T> @Nullable T lookup(byte[] address, Lookup<T> lookup) {
-    var lock = lifecycle.readLock();
-    lock.lock();
+    Databases current = databases;
+    if (current == null) {
+      throw new IllegalStateException("IpSearcher is closed");
+    }
+    Xdb xdb = address.length == 4 ? current.ipv4() : current.ipv6();
+    if (xdb == null) {
+      String version = address.length == 4 ? "IPv4" : "IPv6";
+      throw new IllegalArgumentException("No " + version + " database configured");
+    }
     try {
-      if (closed) {
-        throw new IllegalStateException("IpSearcher is closed");
+      if (!xdb.isFileBacked()) {
+        return lookup.apply(xdb, address);
       }
-      Xdb xdb = address.length == 4 ? ipv4 : ipv6;
-      if (xdb == null) {
-        String version = address.length == 4 ? "IPv4" : "IPv6";
-        throw new IllegalArgumentException("No " + version + " database configured");
+      synchronized(xdb) {
+        if (databases == null) {
+          throw new IllegalStateException("IpSearcher is closed");
+        }
+        return lookup.apply(xdb, address);
       }
-      return lookup.apply(xdb, address);
     }
     catch (IOException e) {
       throw new IllegalStateException("Cannot read ip2region database", e);
     }
-    finally {
-      lock.unlock();
-    }
   }
 
   /**
-   * 等待进行中的查询结束，释放数据库资源。可重复调用。
+   * 停止接受新查询，等待正在读取文件的查询结束并释放文件资源。可重复调用。
+   * 已获取数据的内存查询仍可完成。
    *
    * @throws IllegalStateException 无法释放数据库资源
    */
   @Override
   public void close() {
-    var lock = lifecycle.writeLock();
-    lock.lock();
-    try (Xdb v4 = ipv4;
-            Xdb v6 = ipv6) {
-      ipv4 = null;
-      ipv6 = null;
-      closed = true;
-    }
-    catch (IOException e) {
-      throw new IllegalStateException("Cannot close ip2region database", e);
-    }
-    finally {
-      lock.unlock();
+    synchronized(closeMonitor) {
+      Databases current = databases;
+      if (current == null) {
+        return;
+      }
+      try (Xdb v4 = current.ipv4();
+              Xdb v6 = current.ipv6()) {
+        databases = null;
+      }
+      catch (IOException e) {
+        throw new IllegalStateException("Cannot close ip2region database", e);
+      }
     }
   }
 
@@ -169,9 +175,23 @@ public final class IpSearcher implements AutoCloseable {
    * @throws IllegalStateException 无法读取内置数据库
    */
   public static IpSearcher forDefaultResourceLocation() {
+    return forDefaultResourceLocation(CachePolicy.MEMORY);
+  }
+
+  /**
+   * 使用同一种缓存策略加载随库打包的 IPv4 和 IPv6 数据库。
+   * 如果 classpath 资源位于 JAR 中，文件直读和向量索引缓存会将数据库复制到临时文件，
+   * 并在 {@link #close()} 时删除。
+   *
+   * @param cachePolicy 两个数据库使用的缓存策略
+   * @return 双协议查询器
+   * @throws IllegalArgumentException 策略为空引用、数据库格式无效或版本不匹配
+   * @throws IllegalStateException 无法读取数据库或创建所需的临时文件
+   */
+  public static IpSearcher forDefaultResourceLocation(CachePolicy cachePolicy) {
     return builder()
-            .ipv4(new ClassPathResource(IPV4_LOCATION))
-            .ipv6(new ClassPathResource(IPV6_LOCATION))
+            .ipv4(new ClassPathResource(IPV4_LOCATION), cachePolicy)
+            .ipv6(new ClassPathResource(IPV6_LOCATION), cachePolicy)
             .build();
   }
 
@@ -246,7 +266,7 @@ public final class IpSearcher implements AutoCloseable {
   }
 
   /**
-   * xdb 缓存策略。文件直读和向量索引缓存需要可随机读取的本地文件。
+   * xdb 缓存策略。文件直读和向量索引缓存使用本地文件，JAR 内的 classpath 资源使用临时副本。
    */
   public enum CachePolicy {
 
@@ -291,7 +311,7 @@ public final class IpSearcher implements AutoCloseable {
     /**
      * 配置 IPv4 数据库及其缓存策略。
      *
-     * @param resource IPv4 xdb 资源；文件模式要求资源可解析为本地文件
+     * @param resource IPv4 xdb 资源；文件模式支持本地文件和 classpath 资源
      * @param cachePolicy 缓存策略
      * @return 当前构建器
      */
@@ -313,7 +333,7 @@ public final class IpSearcher implements AutoCloseable {
     /**
      * 配置 IPv6 数据库及其缓存策略。
      *
-     * @param resource IPv6 xdb 资源；文件模式要求资源可解析为本地文件
+     * @param resource IPv6 xdb 资源；文件模式支持本地文件和 classpath 资源
      * @param cachePolicy 缓存策略
      * @return 当前构建器
      */
@@ -360,8 +380,7 @@ public final class IpSearcher implements AutoCloseable {
       try {
         return switch (cachePolicy) {
           case MEMORY -> Xdb.inMemory(resource.getContentAsByteArray(), expectedVersion);
-          case VECTOR_INDEX, FILE -> Xdb.openFile(
-                  resource.getFile(), expectedVersion, cachePolicy == CachePolicy.VECTOR_INDEX);
+          case VECTOR_INDEX, FILE -> openFile(expectedVersion);
         };
       }
       catch (IOException e) {
@@ -371,6 +390,17 @@ public final class IpSearcher implements AutoCloseable {
         throw new IllegalArgumentException("Invalid ip2region db resource " + resource + ": " + e.getMessage(), e);
       }
     }
+
+    private Xdb openFile(Xdb.@Nullable Version expectedVersion) throws IOException {
+      boolean cacheVector = cachePolicy == CachePolicy.VECTOR_INDEX;
+      if (resource instanceof ClassPathResource classPathResource && !classPathResource.isFile()) {
+        return Xdb.openTemporaryFile(classPathResource, expectedVersion, cacheVector);
+      }
+      return Xdb.openFile(resource.getFile(), expectedVersion, cacheVector);
+    }
+  }
+
+  private record Databases(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
   }
 
   @FunctionalInterface

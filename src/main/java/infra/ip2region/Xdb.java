@@ -10,10 +10,19 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 
+import infra.core.io.ClassPathResource;
+
+/**
+ * 单个 xdb 数据库。文件查询和关闭使用同一个实例锁，内存查询只读取不可变数据。
+ */
 final class Xdb implements AutoCloseable {
 
   private static final int HEADER_SIZE = 256;
@@ -28,6 +37,8 @@ final class Xdb implements AutoCloseable {
 
   private final @Nullable RandomAccessFile file;
 
+  private final @Nullable Path temporaryFile;
+
   private final byte @Nullable [] content;
 
   private final byte @Nullable [] vector;
@@ -39,7 +50,7 @@ final class Xdb implements AutoCloseable {
   private final long lastSegment;
 
   private Xdb(byte[] header, long size, @Nullable Version expected, byte @Nullable [] content,
-          @Nullable RandomAccessFile file, byte @Nullable [] vector) {
+          @Nullable RandomAccessFile file, byte @Nullable [] vector, @Nullable Path temporaryFile) {
     if (size <= DATA_START || size > 0xFFFF_FFFFL) {
       throw new IllegalArgumentException("Unsupported xdb size: " + size);
     }
@@ -69,13 +80,35 @@ final class Xdb implements AutoCloseable {
     this.content = content;
     this.file = file;
     this.vector = vector;
+    this.temporaryFile = temporaryFile;
   }
 
   static Xdb inMemory(byte[] content, @Nullable Version expected) {
-    return new Xdb(content, content.length, expected, content, null, null);
+    return new Xdb(content, content.length, expected, content, null, null, null);
   }
 
   static Xdb openFile(File path, @Nullable Version expected, boolean cacheVector) throws IOException {
+    return openFile(path, expected, cacheVector, null);
+  }
+
+  static Xdb openTemporaryFile(ClassPathResource resource, @Nullable Version expected, boolean cacheVector)
+          throws IOException {
+    Path temporaryFile = Files.createTempFile("ip2region-", ".xdb");
+    try {
+      try (InputStream input = resource.getInputStream();
+              OutputStream output = Files.newOutputStream(temporaryFile)) {
+        input.transferTo(output);
+      }
+      return openFile(temporaryFile.toFile(), expected, cacheVector, temporaryFile);
+    }
+    catch (IOException | RuntimeException | Error e) {
+      deleteAfterFailure(temporaryFile, e);
+      throw e;
+    }
+  }
+
+  private static Xdb openFile(File path, @Nullable Version expected, boolean cacheVector,
+          @Nullable Path temporaryFile) throws IOException {
     RandomAccessFile file = new RandomAccessFile(path, "r");
     try {
       if (file.length() <= DATA_START) {
@@ -87,7 +120,7 @@ final class Xdb implements AutoCloseable {
       if (vector != null) {
         file.readFully(vector);
       }
-      return new Xdb(header, file.length(), expected, null, file, vector);
+      return new Xdb(header, file.length(), expected, null, file, vector, temporaryFile);
     }
     catch (IOException | RuntimeException | Error e) {
       closeAfterFailure(file, e);
@@ -177,24 +210,39 @@ final class Xdb implements AutoCloseable {
     }
     else {
       assert file != null;
-      // Share one handle per xdb. Reading the file cursor and bytes is one operation.
-      synchronized(file) {
-        file.seek(offset);
-        file.readFully(bytes);
-      }
+      file.seek(offset);
+      file.readFully(bytes);
     }
   }
 
+  boolean isFileBacked() {
+    return file != null;
+  }
+
   @Override
-  public void close() throws IOException {
-    if (file != null) {
-      file.close();
+  public synchronized void close() throws IOException {
+    try {
+      if (file != null) {
+        file.close();
+      }
+    }
+    catch (IOException | RuntimeException | Error e) {
+      if (temporaryFile != null) {
+        deleteAfterFailure(temporaryFile, e);
+      }
+      throw e;
+    }
+    if (temporaryFile != null) {
+      Files.deleteIfExists(temporaryFile);
     }
   }
 
   void closeAfterFailure(Throwable cause) {
-    if (file != null) {
-      closeAfterFailure(file, cause);
+    try {
+      close();
+    }
+    catch (IOException | RuntimeException e) {
+      cause.addSuppressed(e);
     }
   }
 
@@ -203,6 +251,15 @@ final class Xdb implements AutoCloseable {
       file.close();
     }
     catch (IOException e) {
+      cause.addSuppressed(e);
+    }
+  }
+
+  private static void deleteAfterFailure(Path path, Throwable cause) {
+    try {
+      Files.deleteIfExists(path);
+    }
+    catch (IOException | RuntimeException e) {
       cause.addSuppressed(e);
     }
   }
