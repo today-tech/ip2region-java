@@ -62,8 +62,6 @@ public final class IpSearcher implements AutoCloseable {
 
   static final String IPV6_LOCATION = "ip2region_v6.xdb";
 
-  private final Object closeMonitor = new Object();
-
   private volatile @Nullable Databases databases;
 
   private IpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
@@ -151,19 +149,17 @@ public final class IpSearcher implements AutoCloseable {
    * @throws IllegalStateException 无法释放数据库资源
    */
   @Override
-  public void close() {
-    synchronized(closeMonitor) {
-      Databases current = databases;
-      if (current == null) {
-        return;
-      }
-      try (Xdb v4 = current.ipv4();
-              Xdb v6 = current.ipv6()) {
-        databases = null;
-      }
-      catch (IOException e) {
-        throw new IllegalStateException("Cannot close ip2region database", e);
-      }
+  public synchronized void close() {
+    Databases current = databases;
+    if (current == null) {
+      return;
+    }
+    try (Xdb v4 = current.ipv4();
+            Xdb v6 = current.ipv6()) {
+      databases = null;
+    }
+    catch (IOException e) {
+      throw new IllegalStateException("Cannot close ip2region database", e);
     }
   }
 
