@@ -43,11 +43,16 @@ import infra.util.Assert;
  * <p>
  * 使用内置内存数据库的示例：
  * <pre> {@code
- *  public final class IpLookup {
+ *  public final class IpLookup implements DisposableBean {
  *    private static final IpSearcher SEARCHER = IpSearcher.forDefaultResourceLocation();
  *
  *    public static @Nullable IpLocation find(String ip) {
  *      return SEARCHER.find(ip);
+ *    }
+ *
+ *    @Override
+ *    public void destroy() {
+ *      ipSearcher.close();
  *    }
  *  }
  * }

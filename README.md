@@ -89,6 +89,37 @@ public abstract class IpUtils {
 
 ### 依赖注入方式
 
+#### 由组件管理查询器的生命周期
+
+在 TODAY Infrastructure 应用中，可以让 `IpLocationService` 持有并复用一个查询器，容器销毁该组件时会调用 `destroy()` 关闭查询器。`IpLocation` 是不可变的 `record`，直接返回查询结果即可；未匹配时返回 `null`。
+
+```java
+import org.jspecify.annotations.Nullable;
+
+import infra.beans.factory.DisposableBean;
+import infra.ip2region.IpLocation;
+import infra.ip2region.IpSearcher;
+import infra.stereotype.Component;
+
+@Component
+public class IpLocationService implements DisposableBean {
+
+  private final IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation();
+
+  public @Nullable IpLocation lookup(String ip) {
+    return ipSearcher.find(ip);
+  }
+
+  @Override
+  public void destroy() {
+    ipSearcher.close();
+  }
+
+}
+```
+
+#### 构造器注入示例
+
 ```java
 // 方式一
 
@@ -96,7 +127,7 @@ public abstract class IpUtils {
  * 声明自己的API（也可以按需面向接口）到 IoC 容器，该方法可维护性更强
  */
 @Component
-public class IpSearcherOperations {
+public class IpSearcherOperations implements DisposableBean {
 
   static final IpSearcher ipSearcher = IpSearcher.forDefaultResourceLocation();
   // static final IpSearcher ipSearcher = IpSearcher.forResource(new ClassPathResource("ip2region_v4.xdb"));
@@ -107,6 +138,11 @@ public class IpSearcherOperations {
 
   public IpLocation find(String ip) {
     return ipSearcher.find(ip);
+  }
+
+  @Override
+  public void destroy() {
+    ipSearcher.close();
   }
 
 }
@@ -181,23 +217,6 @@ public class Client {
 }
 
 ```
-
-## 发布到 Maven Central
-
-`main` 分支推送时，[快照工作流](.github/workflows/deploy-snapshots.yml) 使用现有的 `SNAPSHOTS_USERNAME`、`SNAPSHOTS_TOKEN` 发布 `-SNAPSHOT` 版本。
-
-正式发布前，在 `pom.xml` 中设置不带 `-SNAPSHOT` 的项目版本，并将 `infra.version` 更新为 Maven Central 上可解析的 `cn.infra-tech` 正式版本。当前 Infra 依赖仍为 SNAPSHOT，`release` profile 会拦截正式发布。用 `mvn clean verify -P release` 在本地检查发布构建；该命令需要本地 GPG 签名密钥。
-
-[正式发布工作流](.github/workflows/deploy-release.yml) 由与 POM 版本匹配的 `v<版本号>` 标签触发。它会签名并上传主 JAR、源码 JAR、Javadoc JAR 和 POM。上传验证通过后，在 [Central Portal](https://central.sonatype.com/publishing/deployments) 手动确认发布。
-
-正式发布工作流需要以下 GitHub Actions secrets：
-
-| Secret | 用途 |
-| --- | --- |
-| `CENTRAL_USERNAME` | Central Portal 用户令牌的用户名 |
-| `CENTRAL_TOKEN` | Central Portal 用户令牌的密码 |
-| `MAVEN_GPG_PRIVATE_KEY` | GPG 私钥（ASCII armored） |
-| `MAVEN_GPG_PASSPHRASE` | GPG 私钥口令 |
 
 ## 🙏 鸣谢
 
