@@ -56,14 +56,13 @@ import infra.util.Assert;
  * @author <a href="https://github.com/TAKETODAY">Harry Yang</a>
  * @since 1.0 2023/2/14 17:26
  */
-public abstract sealed class IpSearcher implements AutoCloseable
-        permits IpSearcher.MemoryIpSearcher, IpSearcher.FileIpSearcher {
+public final class IpSearcher implements AutoCloseable {
 
   static final String IPV4_LOCATION = "ip2region_v4.xdb";
 
   static final String IPV6_LOCATION = "ip2region_v6.xdb";
 
-  private volatile @Nullable Databases databases;
+  private final Databases databases;
 
   private IpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
     this.databases = new Databases(ipv4, ipv6);
@@ -80,7 +79,7 @@ public abstract sealed class IpSearcher implements AutoCloseable
    * @see #search(String)
    */
   public @Nullable IpLocation find(String ip) {
-    return lookup(IpAddress.parse(ip), Xdb::find);
+    return databases.lookup(IpAddress.parse(ip), Xdb::find);
   }
 
   /**
@@ -92,7 +91,7 @@ public abstract sealed class IpSearcher implements AutoCloseable
    * @throws IllegalStateException 查询器已关闭或数据库无法读取
    */
   public @Nullable String search(String ip) {
-    return lookup(IpAddress.parse(ip), Xdb::search);
+    return databases.lookup(IpAddress.parse(ip), Xdb::search);
   }
 
   /**
@@ -114,32 +113,7 @@ public abstract sealed class IpSearcher implements AutoCloseable
             (byte) (ip >>> 8),
             (byte) ip
     };
-    return lookup(address, Xdb::search);
-  }
-
-  private <T> @Nullable T lookup(byte[] address, Lookup<T> lookup) {
-    Databases current = requireOpen();
-    Xdb xdb = address.length == 4 ? current.ipv4() : current.ipv6();
-    if (xdb == null) {
-      String version = address.length == 4 ? "IPv4" : "IPv6";
-      throw new IllegalArgumentException("No " + version + " database configured");
-    }
-    try {
-      return executeLookup(xdb, address, lookup);
-    }
-    catch (IOException e) {
-      throw new IllegalStateException("Cannot read ip2region database", e);
-    }
-  }
-
-  abstract <T> @Nullable T executeLookup(Xdb xdb, byte[] address, Lookup<T> lookup) throws IOException;
-
-  final Databases requireOpen() {
-    Databases current = databases;
-    if (current == null) {
-      throw new IllegalStateException("IpSearcher is closed");
-    }
-    return current;
+    return databases.lookup(address, Xdb::search);
   }
 
   /**
@@ -149,18 +123,8 @@ public abstract sealed class IpSearcher implements AutoCloseable
    * @throws IllegalStateException 无法释放数据库资源
    */
   @Override
-  public synchronized void close() {
-    Databases current = databases;
-    if (current == null) {
-      return;
-    }
-    try (Xdb v4 = current.ipv4();
-            Xdb v6 = current.ipv6()) {
-      databases = null;
-    }
-    catch (IOException e) {
-      throw new IllegalStateException("Cannot close ip2region database", e);
-    }
+  public void close() {
+    databases.close();
   }
 
   /**
@@ -247,16 +211,9 @@ public abstract sealed class IpSearcher implements AutoCloseable
 
   private static IpSearcher forDatabase(Xdb xdb) {
     if (xdb.version == Xdb.Version.IPv4) {
-      return create(xdb, null);
+      return new IpSearcher(xdb, null);
     }
-    return create(null, xdb);
-  }
-
-  private static IpSearcher create(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
-    if ((ipv4 != null && ipv4.isFileBacked()) || (ipv6 != null && ipv6.isFileBacked())) {
-      return new FileIpSearcher(ipv4, ipv6);
-    }
-    return new MemoryIpSearcher(ipv4, ipv6);
+    return new IpSearcher(null, xdb);
   }
 
   /**
@@ -361,7 +318,7 @@ public abstract sealed class IpSearcher implements AutoCloseable
       Xdb xdb4 = v4 == null ? null : v4.open(Xdb.Version.IPv4);
       try {
         Xdb xdb6 = v6 == null ? null : v6.open(Xdb.Version.IPv6);
-        return create(xdb4, xdb6);
+        return new IpSearcher(xdb4, xdb6);
       }
       catch (RuntimeException | Error e) {
         if (xdb4 != null) {
@@ -403,37 +360,60 @@ public abstract sealed class IpSearcher implements AutoCloseable
     }
   }
 
-  static final class MemoryIpSearcher extends IpSearcher {
+  private static final class Databases {
 
-    private MemoryIpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
-      super(ipv4, ipv6);
+    private volatile @Nullable Snapshot snapshot;
+
+    Databases(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+      snapshot = new Snapshot(ipv4, ipv6);
     }
 
-    @Override
-    <T> @Nullable T executeLookup(Xdb xdb, byte[] address, Lookup<T> lookup) throws IOException {
-      return lookup.apply(xdb, address);
-    }
-  }
-
-  static final class FileIpSearcher extends IpSearcher {
-
-    private FileIpSearcher(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
-      super(ipv4, ipv6);
-    }
-
-    @Override
-    <T> @Nullable T executeLookup(Xdb xdb, byte[] address, Lookup<T> lookup) throws IOException {
-      if (!xdb.isFileBacked()) {
-        return lookup.apply(xdb, address);
+    <T> @Nullable T lookup(byte[] address, Lookup<T> lookup) {
+      Snapshot current = requireOpen();
+      boolean ipv4 = address.length == 4;
+      Xdb xdb = ipv4 ? current.ipv4() : current.ipv6();
+      if (xdb == null) {
+        String version = ipv4 ? "IPv4" : "IPv6";
+        throw new IllegalArgumentException("No " + version + " database configured");
       }
-      synchronized(xdb) {
-        requireOpen();
-        return lookup.apply(xdb, address);
+      try {
+        if (!xdb.isFileBacked()) {
+          return lookup.apply(xdb, address);
+        }
+        synchronized(xdb) {
+          requireOpen();
+          return lookup.apply(xdb, address);
+        }
+      }
+      catch (IOException e) {
+        throw new IllegalStateException("Cannot read ip2region database", e);
       }
     }
-  }
 
-  private record Databases(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+    private Snapshot requireOpen() {
+      Snapshot current = snapshot;
+      if (current == null) {
+        throw new IllegalStateException("IpSearcher is closed");
+      }
+      return current;
+    }
+
+    synchronized void close() {
+      Snapshot current = snapshot;
+      if (current == null) {
+        return;
+      }
+      try (Xdb v4 = current.ipv4();
+              Xdb v6 = current.ipv6()) {
+        snapshot = null;
+      }
+      catch (IOException e) {
+        throw new IllegalStateException("Cannot close ip2region database", e);
+      }
+    }
+
+    private record Snapshot(@Nullable Xdb ipv4, @Nullable Xdb ipv6) {
+    }
   }
 
   @FunctionalInterface
