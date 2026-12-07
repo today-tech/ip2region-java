@@ -75,7 +75,8 @@ public final class IpSearcher implements AutoCloseable {
    * @param ip IPv4 或 IPv6 字面量
    * @return 地理数据，无匹配记录时返回 {@code null}
    * @throws IllegalArgumentException 地址非法或未配置对应版本的数据库
-   * @throws IllegalStateException 查询器已关闭、数据库无法读取或记录的字段不足
+   * @throws IllegalStateException 查询器已关闭
+   * @throws IpDatabaseException 数据库无法读取或记录的字段不足
    * @see #search(String)
    */
   public @Nullable IpLocation find(String ip) {
@@ -88,7 +89,8 @@ public final class IpSearcher implements AutoCloseable {
    * @param ip IPv4 或 IPv6 字面量（不解析主机名）
    * @return 原始区域信息，无匹配记录时返回 {@code null}
    * @throws IllegalArgumentException 地址非法或未配置对应版本的数据库
-   * @throws IllegalStateException 查询器已关闭或数据库无法读取
+   * @throws IllegalStateException 查询器已关闭
+   * @throws IpDatabaseException 数据库无法读取
    */
   public @Nullable String search(String ip) {
     return databases.lookup(IpAddress.parse(ip), Xdb::search);
@@ -100,7 +102,8 @@ public final class IpSearcher implements AutoCloseable {
    * @param ip IPv4 数值，范围为 0 至 4294967295（含）
    * @return 原始区域信息，无匹配记录时返回 {@code null}
    * @throws IllegalArgumentException 数值越界或未配置 IPv4 数据库
-   * @throws IllegalStateException 查询器已关闭或数据库无法读取
+   * @throws IllegalStateException 查询器已关闭
+   * @throws IpDatabaseException 数据库无法读取
    * @see #search(String)
    */
   public @Nullable String search(long ip) {
@@ -120,7 +123,7 @@ public final class IpSearcher implements AutoCloseable {
    * 停止接受新查询，等待正在读取文件的查询结束并释放文件资源。可重复调用。
    * 已获取数据的内存查询仍可完成。
    *
-   * @throws IllegalStateException 无法释放数据库资源
+   * @throws IpDatabaseException 无法释放数据库资源
    */
   @Override
   public void close() {
@@ -132,7 +135,7 @@ public final class IpSearcher implements AutoCloseable {
    *
    * @return 使用内存缓存的双协议查询器
    * @throws IllegalArgumentException 内置数据库格式无效或版本不匹配
-   * @throws IllegalStateException 无法读取内置数据库
+   * @throws IpDatabaseException 无法读取内置数据库
    */
   public static IpSearcher forDefaultResourceLocation() {
     return forDefaultResourceLocation(CachePolicy.MEMORY);
@@ -146,7 +149,7 @@ public final class IpSearcher implements AutoCloseable {
    * @param cachePolicy 两个数据库使用的缓存策略
    * @return 双协议查询器
    * @throws IllegalArgumentException 策略为空引用、数据库格式无效或版本不匹配
-   * @throws IllegalStateException 无法读取数据库或创建所需的临时文件
+   * @throws IpDatabaseException 无法读取数据库或创建所需的临时文件
    */
   public static IpSearcher forDefaultResourceLocation(CachePolicy cachePolicy) {
     return builder()
@@ -162,7 +165,7 @@ public final class IpSearcher implements AutoCloseable {
    * @param cachePolicy 缓存策略
    * @return 单协议查询器
    * @throws IllegalArgumentException 参数为空引用或数据库格式无效
-   * @throws IllegalStateException 无法读取文件
+   * @throws IpDatabaseException 无法读取文件
    */
   public static IpSearcher forFile(String db, CachePolicy cachePolicy) {
     Assert.notNull(db, "db file is required");
@@ -176,7 +179,7 @@ public final class IpSearcher implements AutoCloseable {
    * @param cachePolicy 缓存策略
    * @return 单协议查询器
    * @throws IllegalArgumentException 参数为空引用或数据库格式无效
-   * @throws IllegalStateException 无法读取文件
+   * @throws IpDatabaseException 无法读取文件
    */
   public static IpSearcher forFile(File db, CachePolicy cachePolicy) {
     Assert.notNull(db, "db file is required");
@@ -202,7 +205,7 @@ public final class IpSearcher implements AutoCloseable {
    * @param resource xdb 资源，可以来自 classpath、本地文件或远程地址
    * @return 单协议查询器
    * @throws IllegalArgumentException 资源参数为空引用或数据库格式无效
-   * @throws IllegalStateException 无法读取资源
+   * @throws IpDatabaseException 无法读取资源
    */
   public static IpSearcher forResource(Resource resource) {
     Database database = new Database(resource, CachePolicy.MEMORY);
@@ -307,7 +310,8 @@ public final class IpSearcher implements AutoCloseable {
      *
      * @return 根据地址版本自动分流的查询器
      * @throws IllegalArgumentException 数据库格式无效或与配置的地址版本不匹配
-     * @throws IllegalStateException 未配置或无法读取数据库
+     * @throws IllegalStateException 未配置任何数据库
+     * @throws IpDatabaseException 无法读取已配置的数据库
      */
     public IpSearcher build() {
       Database v4 = ipv4;
@@ -344,7 +348,7 @@ public final class IpSearcher implements AutoCloseable {
         };
       }
       catch (IOException e) {
-        throw new IllegalStateException("Cannot read ip2region db resource: " + resource, e);
+        throw new IpDatabaseException("Cannot read ip2region db resource: " + resource, e);
       }
       catch (IllegalArgumentException e) {
         throw new IllegalArgumentException("Invalid ip2region db resource " + resource + ": " + e.getMessage(), e);
@@ -386,7 +390,7 @@ public final class IpSearcher implements AutoCloseable {
         }
       }
       catch (IOException e) {
-        throw new IllegalStateException("Cannot read ip2region database", e);
+        throw new IpDatabaseException("Cannot read ip2region database", e);
       }
     }
 
@@ -408,7 +412,7 @@ public final class IpSearcher implements AutoCloseable {
         snapshot = null;
       }
       catch (IOException e) {
-        throw new IllegalStateException("Cannot close ip2region database", e);
+        throw new IpDatabaseException("Cannot close ip2region database", e);
       }
     }
 

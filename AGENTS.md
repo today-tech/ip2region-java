@@ -2,6 +2,7 @@
 
 - 这是一个单模块 Maven Java 库，编译目标为 Java 17；仓库没有 Maven Wrapper，执行命令前需确保本机安装 JDK 17+ 和 Maven。
 - 生产代码位于 `src/main/java/infra/ip2region`，测试位于 `src/test/java/infra/ip2region`。
+- 新建 Java 源文件参照 `IpLocation.java` 添加版权和许可证头，并在类的 Javadoc 中标注 `@author`；保留上游文件的原有版权声明。
 - `IpSearcher.forDefaultResourceLocation()` 读取随库打包的 `ip2region_v4.xdb` 和 `ip2region_v6.xdb`；`find(String)` 返回可空的 `IpLocation`，`search(String)` 返回原始 `|` 分隔结果。修改查询实现时验证这些入口。
 - 包启用了 JSpecify `@NullMarked`；修改 API 时保留现有的 `@Nullable` 语义。`IpSearcher` 的实现是线程安全的，调用方通常应复用同一个实例。
 

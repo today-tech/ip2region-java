@@ -1,3 +1,23 @@
+/*
+ * Original Author -> Harry Yang (taketoday@foxmail.com) https://taketoday.cn
+ * Copyright © Harry Yang & 2023 - 2025 All Rights Reserved.
+ *
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS HEADER
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see [http://www.gnu.org/licenses/]
+ */
+
 package infra.ip2region;
 
 import org.junit.jupiter.api.Test;
@@ -14,6 +34,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -24,6 +45,7 @@ import infra.core.io.ClassPathResource;
 import infra.core.io.FileSystemResource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
@@ -119,7 +141,8 @@ class DualStackIpSearcherTests {
       assertThat(searcher.search(IPV6_ADDRESS)).isEqualTo(IPV6_REGION);
     }
     searcher.close();
-    assertThatIllegalStateException().isThrownBy(() -> searcher.find(IPV6_ADDRESS)).withMessageContaining("closed");
+    assertThatIllegalStateException().isThrownBy(() -> searcher.find(IPV6_ADDRESS))
+            .isExactlyInstanceOf(IllegalStateException.class).withMessageContaining("closed");
     Files.delete(file);
   }
 
@@ -132,10 +155,11 @@ class DualStackIpSearcherTests {
             .withMessageContaining("Expected IPv6 database, found IPv4");
     assertThatIllegalStateException().isThrownBy(() -> IpSearcher.builder().build())
             .withMessageContaining("At least one");
-    assertThatIllegalStateException().isThrownBy(() -> IpSearcher.forResource(new ClassPathResource("missing.xdb")))
+    assertThatExceptionOfType(IpDatabaseException.class)
+            .isThrownBy(() -> IpSearcher.forResource(new ClassPathResource("missing.xdb")))
             .withMessageContaining("missing.xdb").withCauseInstanceOf(IOException.class);
-    assertThatIllegalStateException().isThrownBy(() -> IpSearcher.forFile(directory.resolve("missing.xdb").toString(),
-                    IpSearcher.CachePolicy.FILE))
+    assertThatExceptionOfType(IpDatabaseException.class)
+            .isThrownBy(() -> IpSearcher.forFile(directory.resolve("missing.xdb").toString(), IpSearcher.CachePolicy.FILE))
             .withMessageContaining("missing.xdb").withCauseInstanceOf(IOException.class);
     assertThatIllegalArgumentException().isThrownBy(() -> IpSearcher.forBuffer(new byte[8]))
             .withMessageContaining("size");
@@ -147,6 +171,20 @@ class DualStackIpSearcherTests {
     unsupportedPointerWidth[18] = 8;
     assertThatIllegalArgumentException().isThrownBy(() -> IpSearcher.forBuffer(unsupportedPointerWidth))
             .withMessageContaining("pointer width");
+  }
+
+  @Test
+  void reportsDatabaseReadFailure(@TempDir Path directory) throws IOException {
+    Path file = directory.resolve("db.xdb");
+    Files.copy(IPV6.getFilePath(), file);
+    try (IpSearcher searcher = IpSearcher.forFile(file.toFile(), IpSearcher.CachePolicy.FILE)) {
+      try (var channel = Files.newByteChannel(file, StandardOpenOption.WRITE)) {
+        channel.truncate(0);
+      }
+      assertThatExceptionOfType(IpDatabaseException.class)
+              .isThrownBy(() -> searcher.search(IPV6_ADDRESS))
+              .withCauseInstanceOf(IOException.class);
+    }
   }
 
   @ParameterizedTest

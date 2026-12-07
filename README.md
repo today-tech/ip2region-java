@@ -49,7 +49,7 @@ try (IpSearcher searcher = IpSearcher.builder()
 - 只需一个地址版本时，省略另一项即可。已有的 xdb 2.0 IPv4 文件仍可作为外部数据库加载。
 - `forResource(Resource)`、`forFile(String/File)` 和 `forBuffer(byte[])` 从文件头自动识别单个数据库的协议版本。`builder()` 会校验配置版本与文件头是否匹配。支持 xdb 2.0（仅 IPv4）和使用 4 字节指针的 xdb 3.0（IPv4/IPv6）。
 - `search` 返回数据库原始 `|` 分隔字符串。`find` 保留旧版的 `国家|区域|省份|城市|运营商` 映射；新版上游数据按 `国家|省份|城市|运营商[|国家代码]` 映射，`area` 为 `UNKNOWN`。`IpLocation` 仍将 `0` 映射为 `UNKNOWN`、`内网IP` 映射为 `LAN`。自定义 xdb 的字段不符合上述约定时，请用 `search` 自行处理。
-- 无匹配记录时返回 `null`；地址非法、协议未配置或数据库版本不匹配时抛出 `IllegalArgumentException`；文件缺失、读取失败或查询器已关闭时抛出 `IllegalStateException`。仅接受 IP 字面量，不解析主机名、方括号或 IPv6 区域标识。
+- 无匹配记录时返回 `null`。地址非法、协议未配置或数据库版本不匹配时抛出 `IllegalArgumentException`；查询器已关闭时抛出 `IllegalStateException`。数据库打开、读取或关闭失败时抛出 `IpDatabaseException`（继承 `IllegalStateException`），并保留原始 `IOException`。仅接受 IP 字面量，不解析主机名、方括号或 IPv6 区域标识。
 
 ### 缓存策略
 
